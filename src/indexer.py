@@ -1,0 +1,372 @@
+"""
+Indexer module for creating and managing vector indexes.
+
+This module avoids importing heavy ML libraries at import time to keep RQ workers
+responsive. All llama_index / huggingface imports are performed lazily inside
+methods right before use.
+"""
+
+import json
+import logging
+from datetime import datetime
+from pathlib import Path
+from typing import List, Optional, Any
+
+from src.config import config
+from src.exceptions import (
+    IndexNotFoundError,
+    IndexCreationError,
+    StorageError,
+    EmbeddingError,
+)
+
+logger = logging.getLogger(__name__)
+
+
+class RAGIndexer:
+    """Manages document indexing and vector store operations."""
+
+    def __init__(
+        self,
+        storage_dir: Optional[Path] = None,
+        embedding_model: Optional[str] = None
+    ):
+        """
+        Initialize the RAG indexer.
+
+        Args:
+            storage_dir: Directory for storing the index. Defaults to config.STORAGE_DIR.
+            embedding_model: HuggingFace model for embeddings. Defaults to config.EMBEDDING_MODEL.
+        """
+        self.storage_dir = storage_dir or config.STORAGE_DIR
+        self.embedding_model_name = embedding_model or config.EMBEDDING_MODEL
+
+        # Ensure storage directory exists
+        self.storage_dir.mkdir(parents=True, exist_ok=True)
+
+        # Initialize components (embeddings loaded lazily when needed)
+        self._embeddings_loaded = False
+        self._index = None
+
+        # Timestamp file for tracking last indexing
+        self._timestamp_file = self.storage_dir / "last_indexed.json"
+
+    def _setup_embeddings(self):
+        """Initialize the embedding model (lazy import to avoid worker hangs).
+
+        Raises:
+            EmbeddingError: If embedding model initialization fails.
+        """
+        # Skip if already loaded
+        if self._embeddings_loaded:
+            return
+
+        logger.info(f"Loading embedding model: {self.embedding_model_name}")
+        try:
+            # Lazy import heavy deps
+            from llama_index.embeddings.huggingface import HuggingFaceEmbedding
+            from llama_index.core import Settings
+
+            # Prefer safe CPU by default in background jobs
+            embed_model = HuggingFaceEmbedding(
+                model_name=self.embedding_model_name,
+                device="cpu",
+            )
+            Settings.embed_model = embed_model
+            self._embeddings_loaded = True
+            logger.info("Embedding model loaded successfully")
+        except ImportError as e:
+            logger.error(f"Failed to import embedding dependencies: {e}")
+            raise EmbeddingError(f"Missing required dependencies: {e}")
+        except Exception as e:
+            logger.error(f"Failed to load embedding model: {e}")
+            raise EmbeddingError(f"Failed to initialize embedding model '{self.embedding_model_name}': {e}")
+
+    def create_index(
+        self,
+        documents: List[Any],
+        show_progress: bool = True
+    ):
+        """
+        Create a new vector index from documents.
+
+        Args:
+            documents: List of documents to index.
+            show_progress: Whether to show progress during indexing.
+
+        Returns:
+            VectorStoreIndex instance.
+
+        Raises:
+            IndexCreationError: If index creation fails.
+            EmbeddingError: If embedding model initialization fails.
+        """
+        logger.info(f"Creating index from {len(documents)} documents...")
+
+        # Setup embeddings before creating index (lazy loading)
+        self._setup_embeddings()
+
+        try:
+            # Lazy import heavy deps
+            from llama_index.core import VectorStoreIndex
+
+            # Create the index
+            self._index = VectorStoreIndex.from_documents(
+                documents,
+                show_progress=show_progress
+            )
+
+            logger.info("Index created successfully")
+            return self._index
+
+        except ImportError as e:
+            logger.error(f"Failed to import index dependencies: {e}")
+            raise IndexCreationError(f"Missing required dependencies: {e}")
+        except Exception as e:
+            logger.error(f"Failed to create index: {e}")
+            raise IndexCreationError(f"Index creation failed: {e}")
+
+    def update_last_indexed_timestamp(self) -> None:
+        """Update the timestamp of the last successful indexing operation."""
+        try:
+            timestamp_data = {
+                "last_indexed_at": datetime.utcnow().isoformat(),
+                "last_indexed_at_local": datetime.now().isoformat(),
+            }
+            with open(self._timestamp_file, 'w') as f:
+                json.dump(timestamp_data, f, indent=2)
+            logger.info(f"Updated last indexed timestamp: {timestamp_data['last_indexed_at']}")
+        except Exception as e:
+            logger.warning(f"Failed to update timestamp: {str(e)}")
+
+    def get_last_indexed_timestamp(self) -> Optional[str]:
+        """
+        Get the timestamp of the last successful indexing operation.
+
+        Returns:
+            ISO format timestamp string or None if never indexed.
+        """
+        try:
+            if self._timestamp_file.exists():
+                with open(self._timestamp_file, 'r') as f:
+                    data = json.load(f)
+                    return data.get('last_indexed_at')
+        except Exception as e:
+            logger.warning(f"Failed to read timestamp: {str(e)}")
+        return None
+
+    def save_index(self) -> None:
+        """Save the current index to disk.
+
+        Raises:
+            ValueError: If no index exists to save.
+            StorageError: If saving the index fails.
+        """
+        if self._index is None:
+            raise ValueError("No index to save. Create an index first.")
+
+        try:
+            logger.info(f"Saving index to {self.storage_dir}")
+            self._index.storage_context.persist(persist_dir=str(self.storage_dir))
+            logger.info("Index saved successfully")
+            # Update timestamp after successful save
+            self.update_last_indexed_timestamp()
+        except OSError as e:
+            logger.error(f"Failed to save index due to filesystem error: {e}")
+            raise StorageError(f"Failed to save index to {self.storage_dir}: {e}")
+        except Exception as e:
+            logger.error(f"Failed to save index: {e}")
+            raise StorageError(f"Index save operation failed: {e}")
+
+    def load_index(self):
+        """
+        Load an existing index from disk.
+
+        Returns:
+            VectorStoreIndex instance.
+
+        Raises:
+            IndexNotFoundError: If no saved index exists.
+            StorageError: If loading the index fails.
+            EmbeddingError: If embedding model setup fails.
+        """
+        if not (self.storage_dir / "docstore.json").exists():
+            raise IndexNotFoundError(
+                f"No saved index found in {self.storage_dir}. "
+                "Create a new index first."
+            )
+
+        # CRITICAL: Setup embeddings BEFORE loading index
+        # LlamaIndex needs the embedding model configured to properly load the index
+        self._setup_embeddings()
+
+        try:
+            logger.info(f"Loading index from {self.storage_dir}")
+            # Lazy import heavy deps
+            from llama_index.core import StorageContext, load_index_from_storage
+
+            storage_context = StorageContext.from_defaults(
+                persist_dir=str(self.storage_dir)
+            )
+            self._index = load_index_from_storage(storage_context)
+            logger.info("Index loaded successfully")
+            return self._index
+        except ImportError as e:
+            logger.error(f"Failed to import storage dependencies: {e}")
+            raise StorageError(f"Missing required dependencies: {e}")
+        except OSError as e:
+            logger.error(f"Failed to load index due to filesystem error: {e}")
+            raise StorageError(f"Failed to load index from {self.storage_dir}: {e}")
+        except Exception as e:
+            logger.error(f"Failed to load index: {e}")
+            raise StorageError(f"Index load operation failed: {e}")
+
+    def index_directory(
+        self,
+        directory: Optional[Path] = None,
+        force_rebuild: bool = False
+    ):
+        """
+        Index all documents in a directory.
+
+        Args:
+            directory: Directory containing documents. Defaults to config.DATA_DIR.
+            force_rebuild: If True, rebuild index even if it exists.
+
+        Returns:
+            VectorStoreIndex instance.
+
+        Raises:
+            IndexCreationError: If index creation fails.
+            StorageError: If saving the index fails.
+        """
+        # Try to load existing index unless force rebuild
+        if not force_rebuild:
+            try:
+                return self.load_index()
+            except IndexNotFoundError:
+                logger.info("No existing index found, creating new one...")
+
+        # Load documents (import loader lazily to avoid heavy imports at module import)
+        from src.document_loader import DocumentLoader
+        loader = DocumentLoader(data_dir=directory)
+        documents = loader.load_documents()
+
+        # Create and save index
+        index = self.create_index(documents)
+        self.save_index()
+
+        return index
+
+    def get_index(self) -> Optional[Any]:
+        """
+        Get the current index, loading from disk if necessary.
+
+        Returns:
+            VectorStoreIndex instance or None.
+        """
+        if self._index is None:
+            try:
+                self.load_index()
+            except IndexNotFoundError:
+                logger.warning("No index available")
+                return None
+
+        return self._index
+
+    def delete_index(self) -> None:
+        """Delete the saved index from disk.
+
+        Raises:
+            StorageError: If deletion fails.
+        """
+        try:
+            if self.storage_dir.exists():
+                import shutil
+                shutil.rmtree(self.storage_dir)
+                self.storage_dir.mkdir(parents=True, exist_ok=True)
+                self._index = None
+                logger.info("Index deleted successfully")
+        except OSError as e:
+            logger.error(f"Failed to delete index due to filesystem error: {e}")
+            raise StorageError(f"Failed to delete index from {self.storage_dir}: {e}")
+        except Exception as e:
+            logger.error(f"Failed to delete index: {e}")
+            raise StorageError(f"Index deletion failed: {e}")
+
+    def get_index_stats(self) -> dict:
+        """
+        Get statistics about the current index.
+
+        Returns:
+            Dictionary with index statistics including last indexed timestamp.
+        """
+        # Get last indexed timestamp (works even if index not loaded)
+        last_indexed = self.get_last_indexed_timestamp()
+
+        # Try to load index if not already loaded (same as get_index())
+        if self._index is None:
+            try:
+                self.load_index()
+            except IndexNotFoundError:
+                # Index doesn't exist on disk
+                return {
+                    "status": "No index loaded",
+                    "last_indexed_at": last_indexed
+                }
+            except Exception as e:
+                # Failed to load index
+                logger.error(f"Failed to load index for stats: {e}")
+                return {
+                    "status": "Error loading index",
+                    "error": str(e),
+                    "last_indexed_at": last_indexed
+                }
+
+        try:
+            docstore = self._index.docstore
+            return {
+                "status": "Active",
+                "num_documents": len(docstore.docs),
+                "storage_dir": str(self.storage_dir),
+                "embedding_model": self.embedding_model_name,
+                "last_indexed_at": last_indexed
+            }
+        except Exception as e:
+            logger.error(f"Failed to get index stats: {str(e)}")
+            return {
+                "status": "Error",
+                "error": str(e),
+                "last_indexed_at": last_indexed
+            }
+
+    def list_documents(self) -> List[dict]:
+        """
+        List all documents in the index with their metadata.
+
+        Returns:
+            List of dictionaries containing document information.
+        """
+        if self._index is None:
+            try:
+                self.load_index()
+            except IndexNotFoundError:
+                return []
+
+        try:
+            docstore = self._index.docstore
+            documents = []
+
+            for doc_id, doc in docstore.docs.items():
+                metadata = doc.metadata or {}
+                documents.append({
+                    "doc_id": doc_id,
+                    "file_name": metadata.get("file_name", "Unknown"),
+                    "file_path": metadata.get("file_path", "Unknown"),
+                    "file_type": metadata.get("file_type", "Unknown"),
+                })
+
+            return documents
+        except Exception as e:
+            logger.error(f"Failed to list documents: {str(e)}")
+            return []

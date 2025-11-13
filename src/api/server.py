@@ -1,0 +1,476 @@
+"""
+FastAPI server exposing HTTP endpoints for the RAG core service.
+
+Start locally:
+  uv run rag-api
+or
+  uv run uvicorn src.api.server:app --reload
+
+OpenAPI docs:
+  http://127.0.0.1:8000/docs
+  http://127.0.0.1:8000/redoc
+"""
+from __future__ import annotations
+
+import logging
+import os
+from pathlib import Path
+from typing import AsyncGenerator, Dict, Optional
+
+from fastapi import FastAPI, HTTPException, UploadFile, File, Form
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
+from fastapi.openapi.utils import get_openapi
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+
+try:  # Python 3.8+
+    from importlib.metadata import version as pkg_version, PackageNotFoundError
+except Exception:  # pragma: no cover - very old Python
+    from importlib_metadata import version as pkg_version, PackageNotFoundError  # type: ignore
+
+from src.config import config
+from src.indexer import RAGIndexer
+from src.query_engine import QueryEngine
+from src.queue import get_indexing_queue, check_redis_connection
+from src.tasks import get_job_result, run_document_indexing, worker_ping
+from src.exceptions import (
+    IndexNotFoundError,
+    IndexCreationError,
+    StorageError,
+    QueryError,
+    LLMError,
+    DocumentLoadError,
+    EmbeddingError,
+)
+from .schemas import (
+    BuildIndexRequest,
+    ChatRequest,
+    ConfigResponse,
+    DocumentInfo,
+    HealthResponse,
+    IndexOperationResponse,
+    QueryRequest,
+    QueryResponse,
+    Source,
+    StatsResponse,
+    UploadResponse,
+    JobStatusResponse,
+)
+
+logger = logging.getLogger("api.server")
+logging.basicConfig(level=logging.INFO)
+
+# Create core singletons
+indexer = RAGIndexer()
+query_engine = QueryEngine(indexer=indexer)
+
+def get_service_version() -> str:
+    try:
+        return pkg_version("rag-system")
+    except PackageNotFoundError:
+        # Fallback if running from source without install
+        return os.getenv("RAG_SYSTEM_VERSION", "0.0.0-dev")
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title="RAG System API",
+        version=get_service_version(),
+        description=(
+            "HTTP API for indexing documents and querying with Retrieval-Augmented Generation (RAG).\n\n"
+            "Key capabilities:\n"
+            "- Build or rebuild the vector index from a documents directory\n"
+            "- Run queries with optional source citations\n"
+            "- Stream responses token-by-token\n"
+            "- Upload documents to the data directory\n"
+            "- Inspect configuration and index statistics\n"
+            "\nDocs: /docs (Swagger UI), /redoc (ReDoc)"
+        ),
+        contact={
+            "name": "RAG System",
+            "url": "https://github.com/yourusername/rag-system",
+        },
+        license_info={"name": "MIT"},
+        # Custom Swagger UI with token persistence
+        swagger_ui_parameters={
+            "persistAuthorization": True,  # Enable built-in persistence
+        },
+    )
+
+    # CORS - restrict to configured origins for security
+    # Configure allowed origins in .env with ALLOWED_ORIGINS="http://localhost:3000,https://yourdomain.com"
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=config.ALLOWED_ORIGINS,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    # Customize OpenAPI to include Bearer auth globally
+    def custom_openapi():
+        if app.openapi_schema:
+            return app.openapi_schema
+        openapi_schema = get_openapi(
+            title=app.title,
+            version=app.version,
+            description=app.description,
+            routes=app.routes,
+        )
+        components = openapi_schema.setdefault("components", {})
+        security_schemes = components.setdefault("securitySchemes", {})
+        security_schemes["BearerAuth"] = {
+            "type": "http",
+            "scheme": "bearer",
+            "bearerFormat": "JWT",
+            "description": "Use your API token in the Authorization header: Bearer <token>",
+        }
+        # Apply globally; individual operations can override with security: []
+        openapi_schema["security"] = [{"BearerAuth": []}]
+        app.openapi_schema = openapi_schema
+        return app.openapi_schema
+
+    app.openapi = custom_openapi  # type: ignore
+
+    # Authentication middleware: protect all routes except public ones
+    PUBLIC_PATHS = {
+        "/health",
+        "/docs",
+        "/redoc",
+        "/openapi.json",
+        "/docs/oauth2-redirect",
+    }
+
+    @app.middleware("http")
+    async def auth_middleware(request: Request, call_next):  # type: ignore
+        # Allow CORS preflight and public paths
+        path = request.url.path.rstrip("/") or "/"
+        if request.method == "OPTIONS" or path in PUBLIC_PATHS:
+            return await call_next(request)
+
+        auth_header = request.headers.get("Authorization")
+        if not auth_header or not auth_header.startswith("Bearer "):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Not authenticated"},
+                headers={"WWW-Authenticate": 'Bearer realm="rag-api"'},
+            )
+        token = auth_header.split(" ", 1)[1].strip()
+        if token != config.API_TOKEN:
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Invalid token"},
+                headers={"WWW-Authenticate": 'Bearer realm="rag-api"'},
+            )
+
+        return await call_next(request)
+
+    @app.on_event("startup")
+    def on_startup() -> None:
+        # Ensure directories exist and config is sane, but don't block startup
+        try:
+            config.validate()
+        except Exception as e:
+            logger.warning("Config validation warning at startup: %s", e)
+
+        # Enforce presence of API token for server startup
+        if not config.API_TOKEN:
+            logger.error("RAG_API_TOKEN is not set. Refusing to start the API server.")
+            raise RuntimeError("RAG_API_TOKEN is required for API authentication.")
+
+        # Attempt to load an index if present (non-fatal)
+        try:
+            if indexer.get_index() is not None:
+                logger.info("Index ready: %s", indexer.get_index_stats())
+            else:
+                logger.info("No index available yet. Use POST /index/build to create one.")
+        except Exception as e:
+            logger.warning("Index not ready at startup: %s", e)
+
+    # ----------- Health & Info -----------
+    @app.get("/health", response_model=HealthResponse, tags=["meta"], openapi_extra={"security": []})
+    def health() -> HealthResponse:
+        idx = indexer.get_index()
+        idx_status = "Active" if idx is not None else "NotReady"
+        return HealthResponse(status="ok", version=get_service_version(), index_status=idx_status)
+
+    @app.get("/version", tags=["meta"])
+    def version() -> Dict[str, str]:
+        return {"version": get_service_version()}
+
+    @app.get("/config", response_model=ConfigResponse, tags=["meta"])
+    def get_config() -> ConfigResponse:
+        # Sanitize: do not expose secrets
+        settings = config.get_settings_dict()
+        if "OPENROUTER_API_KEY" in settings:
+            settings["OPENROUTER_API_KEY"] = "***"
+        return ConfigResponse(settings=settings)
+
+    # ----------- Query & Chat -----------
+    @app.post("/query", response_model=QueryResponse, tags=["query"])
+    def query(req: QueryRequest):
+        # Ensure index exists
+        idx = indexer.get_index()
+        if idx is None:
+            raise HTTPException(status_code=409, detail="No index available. Build the index first.")
+
+        # Select engine (respect top_k override without mutating global)
+        engine = query_engine if req.top_k is None else QueryEngine(indexer=indexer, top_k=req.top_k)
+
+        if req.stream:
+            # Stream response as text/plain
+            def stream_gen() -> Optional[AsyncGenerator[bytes, None]]:  # type: ignore
+                try:
+                    for chunk in engine.stream_query(req.question):
+                        yield chunk.encode("utf-8")
+                except IndexNotFoundError as e:
+                    yield f"\n[ERROR] No index available: {e}".encode("utf-8")
+                except LLMError as e:
+                    yield f"\n[ERROR] LLM service error: {e}".encode("utf-8")
+                except QueryError as e:
+                    yield f"\n[ERROR] Query failed: {e}".encode("utf-8")
+                except Exception as e:
+                    logger.exception("Error while streaming query: %s", e)
+                    yield f"\n[ERROR] {e}".encode("utf-8")
+
+            return StreamingResponse(stream_gen(), media_type="text/plain")
+
+        # Non-streaming path
+        try:
+            if req.sources:
+                result = engine.query_with_sources(req.question)
+                sources = [
+                    Source(text=s["text"], score=s.get("score"), metadata=s.get("metadata", {}))
+                    for s in result.get("sources", [])
+                ]
+                return QueryResponse(answer=result.get("answer", ""), sources=sources)
+            else:
+                answer = engine.query(req.question)
+                return QueryResponse(answer=answer)
+        except IndexNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except LLMError as e:
+            raise HTTPException(status_code=502, detail=f"LLM service error: {e}")
+        except QueryError as e:
+            raise HTTPException(status_code=500, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            logger.exception("Query failed: %s", e)
+            raise HTTPException(status_code=500, detail="Internal error during query")
+
+    @app.post("/chat", tags=["query"])
+    def chat(req: ChatRequest):
+        # Stateless chat equivalent to query but without sources
+        idx = indexer.get_index()
+        if idx is None:
+            raise HTTPException(status_code=409, detail="No index available. Build the index first.")
+
+        engine = query_engine if req.top_k is None else QueryEngine(indexer=indexer, top_k=req.top_k)
+
+        if req.stream:
+            def stream_gen() -> Optional[AsyncGenerator[bytes, None]]:  # type: ignore
+                try:
+                    for chunk in engine.stream_query(req.question):
+                        yield chunk.encode("utf-8")
+                except IndexNotFoundError as e:
+                    yield f"\n[ERROR] No index available: {e}".encode("utf-8")
+                except LLMError as e:
+                    yield f"\n[ERROR] LLM service error: {e}".encode("utf-8")
+                except QueryError as e:
+                    yield f"\n[ERROR] Query failed: {e}".encode("utf-8")
+                except Exception as e:
+                    logger.exception("Error while streaming chat: %s", e)
+                    yield f"\n[ERROR] {e}".encode("utf-8")
+
+            return StreamingResponse(stream_gen(), media_type="text/plain")
+
+        try:
+            answer = engine.query(req.question)
+            return {"answer": answer}
+        except IndexNotFoundError as e:
+            raise HTTPException(status_code=404, detail=str(e))
+        except LLMError as e:
+            raise HTTPException(status_code=502, detail=f"LLM service error: {e}")
+        except QueryError as e:
+            raise HTTPException(status_code=500, detail=str(e))
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            logger.exception("Chat failed: %s", e)
+            raise HTTPException(status_code=500, detail="Internal error during chat")
+
+    # ----------- Index management -----------
+    @app.post("/index/build", response_model=Dict[str, str], tags=["index"])
+    def build_index(req: BuildIndexRequest) -> Dict[str, str]:
+        """
+        Enqueue a background job to build the index.
+
+        Returns immediately with a job_id that can be used to check the status.
+        """
+        # Check Redis connection
+        if not check_redis_connection():
+            raise HTTPException(
+                status_code=503,
+                detail="Redis is not available. Cannot enqueue background job."
+            )
+
+        try:
+            # Enqueue the indexing job
+            queue = get_indexing_queue()
+
+            # Enqueue the task function directly (not by string path)
+            # This is the correct way to use RQ and prevents worker execution issues
+            job = queue.enqueue(
+                run_document_indexing,
+                force_rebuild=req.force,
+                job_timeout="1h",  # Long timeout for CPU-intensive work
+                result_ttl=86400,  # Keep result for 24 hours
+                failure_ttl=86400,  # Keep failed job info for 24 hours
+            )
+
+            logger.info(f"Enqueued indexing job: {job.id} with force_rebuild={req.force}")
+
+            return {
+                "status": "Job enqueued successfully",
+                "job_id": job.id,
+                "message": f"Indexing job started. Use GET /jobs/{job.id} to check status."
+            }
+
+        except Exception as e:
+            logger.exception("Failed to enqueue indexing job: %s", e)
+            raise HTTPException(status_code=500, detail=f"Failed to enqueue indexing job: {e}")
+
+    @app.post("/index/reset", response_model=IndexOperationResponse, tags=["index"])
+    def reset_index() -> IndexOperationResponse:
+        try:
+            indexer.delete_index()
+            return IndexOperationResponse(status="Index reset. No index loaded.")
+        except StorageError as e:
+            logger.exception("Index reset failed: %s", e)
+            raise HTTPException(status_code=500, detail=str(e))
+        except Exception as e:
+            logger.exception("Index reset failed: %s", e)
+            raise HTTPException(status_code=500, detail=f"Failed to reset index: {e}")
+
+    @app.get("/index/stats", response_model=StatsResponse, tags=["index"])
+    def index_stats() -> StatsResponse:
+        stats = indexer.get_index_stats()
+        return StatsResponse(**stats)
+
+    # ----------- Job Status -----------
+    @app.get("/jobs/{job_id}", response_model=JobStatusResponse, tags=["jobs"])
+    def get_job_status(job_id: str) -> JobStatusResponse:
+        """
+        Check the status of a background job.
+
+        Returns job status, timestamps, and result if completed.
+        """
+        result = get_job_result(job_id)
+
+        if result is None:
+            raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
+
+        return JobStatusResponse(**result)
+
+    # ----------- Worker diagnostics -----------
+    @app.post("/jobs/ping", tags=["jobs"])
+    def ping_worker() -> Dict[str, str]:
+        """
+        Enqueue a minimal worker task to verify invocation and file writing.
+
+        Returns a job_id to check with GET /jobs/{job_id}.
+        """
+        if not check_redis_connection():
+            raise HTTPException(status_code=503, detail="Redis is not available.")
+
+        try:
+            queue = get_indexing_queue()
+            job = queue.enqueue(
+                worker_ping,
+                job_timeout="5m",
+                result_ttl=3600,
+                failure_ttl=3600,
+            )
+            return {"status": "Ping enqueued", "job_id": job.id}
+        except Exception as e:
+            logger.exception("Failed to enqueue ping: %s", e)
+            raise HTTPException(status_code=500, detail=f"Failed to enqueue ping: {e}")
+
+    # ----------- Documents -----------
+    @app.get("/documents", response_model=list[DocumentInfo], tags=["documents"])
+    def list_documents():
+        docs = indexer.list_documents()
+        return [DocumentInfo(**d) for d in docs]
+
+    @app.post("/documents/upload", response_model=UploadResponse, tags=["documents"])
+    async def upload_document(
+        file: UploadFile = File(...),
+        auto_index: bool = Form(False),
+    ) -> UploadResponse:
+        # Save to configured data dir
+        data_dir: Path = config.DATA_DIR
+        data_dir.mkdir(parents=True, exist_ok=True)
+        dest_path = data_dir / file.filename
+
+        try:
+            content = await file.read()
+            with open(dest_path, "wb") as f:
+                f.write(content)
+            size = dest_path.stat().st_size
+
+            indexed = False
+            note = None
+            if auto_index:
+                try:
+                    indexer.index_directory(directory=data_dir, force_rebuild=False)
+                    indexed = True
+                except (DocumentLoadError, IndexCreationError, StorageError, EmbeddingError) as e:
+                    # Non-fatal: file saved, index unchanged
+                    note = f"Saved, but not indexed automatically: {e}"
+                    logger.warning("Auto-index failed: %s", e)
+                except Exception as e:
+                    # Non-fatal: file saved, index unchanged
+                    note = f"Saved, but not indexed automatically: {e}"
+                    logger.warning("Auto-index failed: %s", e)
+
+            return UploadResponse(
+                status="uploaded",
+                file_name=file.filename,
+                file_size=size,
+                indexed=indexed,
+                note=note,
+            )
+        except OSError as e:
+            logger.exception("File upload failed due to filesystem error: %s", e)
+            raise HTTPException(status_code=500, detail=f"Failed to save file: {e}")
+        except Exception as e:
+            logger.exception("Upload failed: %s", e)
+            raise HTTPException(status_code=500, detail=f"Failed to upload file: {e}")
+
+    return app
+
+
+app = create_app()
+
+
+def run(host: str = "0.0.0.0", port: Optional[int] = None, reload: bool = True) -> None:
+    """Entry point for `rag-api` console script.
+
+    Port selection precedence:
+    1) Explicit `port` argument (if provided)
+    2) `PORT` environment variable (if valid integer in 1..65535)
+    3) Default 8000
+    """
+    import uvicorn
+
+    # Determine port from argument or configuration
+    selected_port: int
+    if port is not None:
+        selected_port = int(port)
+    else:
+        selected_port = config.get_port(default=8000)
+
+    logger.info("Starting RAG API on %s:%s (reload=%s)", host, selected_port, reload)
+    uvicorn.run("src.api.server:app", host=host, port=selected_port, reload=reload, factory=False)
