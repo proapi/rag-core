@@ -12,6 +12,9 @@ from src.exceptions import ConfigurationError
 # Load environment variables from .env file
 load_dotenv()
 
+# Module-level logger
+logger = logging.getLogger(__name__)
+
 # Set tokenizers parallelism to avoid fork warnings
 # This is set here as a fallback if not specified in .env
 if "TOKENIZERS_PARALLELISM" not in os.environ:
@@ -137,7 +140,6 @@ Max Tokens: {cls.MAX_TOKENS}
         Returns a valid port in range 1..65535. Logs warnings and falls back to
         the provided default when invalid.
         """
-        logger = logging.getLogger("config")
         env_port = os.getenv("PORT")
         if env_port is None:
             return default

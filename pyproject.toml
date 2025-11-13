@@ -57,6 +57,9 @@ dependencies = [
     "rq>=1.16.0",
     "redis>=5.0.0",
     "rq-dashboard>=0.7.0",
+
+    # Logging
+    "concurrent-log-handler>=0.9.25",
 ]
 
 [project.optional-dependencies]
@@ -72,6 +75,7 @@ dev = [
 [project.scripts]
 rag = "src.main:cli"
 rag-api = "src.api.server:run"
+rag-worker = "src.worker:run_worker"
 
 [project.urls]
 Homepage = "https://github.com/yourusername/rag-system"

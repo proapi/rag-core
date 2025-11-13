@@ -20,18 +20,7 @@ from src.indexer import RAGIndexer
 from src.query_engine import QueryEngine
 from src.document_loader import DocumentLoader
 
-# Setup logging
-log_dir = Path(config.BASE_DIR / 'logs')
-log_dir.mkdir(parents=True, exist_ok=True)
-
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-    handlers=[
-        logging.FileHandler(log_dir / 'rag_system.log'),
-        logging.StreamHandler()
-    ]
-)
+# Logger will be configured by setup_logging() in cli()
 logger = logging.getLogger(__name__)
 
 # Rich console for pretty output
@@ -644,6 +633,8 @@ def validate():
 
 def cli():
     """Entry point for the CLI application."""
+    from src.logging_config import setup_logging
+    setup_logging("cli")
     app()
 
 

@@ -58,8 +58,8 @@ from .schemas import (
     JobStatusResponse,
 )
 
-logger = logging.getLogger("api.server")
-logging.basicConfig(level=logging.INFO)
+# Logger will be configured by setup_logging() in create_app()
+logger = logging.getLogger(__name__)
 
 # Create core singletons
 indexer = RAGIndexer()
@@ -74,6 +74,10 @@ def get_service_version() -> str:
 
 
 def create_app() -> FastAPI:
+    # Configure logging for API component
+    from src.logging_config import setup_logging
+    setup_logging("api")
+
     app = FastAPI(
         title="RAG System API",
         version=get_service_version(),

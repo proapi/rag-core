@@ -518,7 +518,7 @@ This project is provided as-is for educational and commercial use.
 
 For issues or questions:
 1. Check the troubleshooting section above
-2. Review the logs in `rag_system.log`
+2. Review the logs in `application.log`
 3. Open an issue on GitHub
 
 ## Future Enhancements
