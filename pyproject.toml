@@ -1,0 +1,156 @@
+[project]
+name = "rag-system"
+version = "1.0.0"
+description = "A simple RAG system using LlamaIndex and OpenRouter"
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "MIT"}
+authors = [
+    {name = "Your Name", email = "your.email@example.com"}
+]
+keywords = ["rag", "llama-index", "openrouter", "ai", "retrieval", "question-answering"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+
+dependencies = [
+    # Core RAG Framework (Python 3.12+ compatible)
+    "llama-index>=0.11.0",
+
+    # LLM Integration
+    "llama-index-llms-openrouter",
+
+    # Embeddings
+    "llama-index-embeddings-huggingface",
+    "sentence-transformers",
+
+    # Document Parsing
+    "pypdf",
+    "python-docx",
+    "markdown",
+    "python-pptx",
+
+    # API Server
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "python-multipart>=0.0.9",
+
+    # CLI and Configuration
+    "typer>=0.12.0",
+    "python-dotenv>=1.0.0",
+    "rich>=13.0.0",
+
+    # Utilities
+    "tqdm>=4.65.0",
+    "requests>=2.31.0",
+
+    # Background Jobs
+    "rq>=1.16.0",
+    "redis>=5.0.0",
+    "rq-dashboard>=0.7.0",
+
+    # Logging
+    "concurrent-log-handler>=0.9.25",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.0.0",
+    "pytest-cov>=4.0.0",
+    "black>=23.0.0",
+    "ruff>=0.1.0",
+    "mypy>=1.0.0",
+    "typer-cli>=0.12.0",
+]
+
+[project.scripts]
+rag = "src.main:cli"
+rag-api = "src.api.server:run"
+rag-worker = "src.worker:run_worker"
+
+[project.urls]
+Homepage = "https://github.com/yourusername/rag-system"
+Documentation = "https://github.com/yourusername/rag-system#readme"
+Repository = "https://github.com/yourusername/rag-system"
+Issues = "https://github.com/yourusername/rag-system/issues"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src"]
+
+[dependency-groups]
+dev = [
+    "pytest>=7.0.0",
+    "pytest-cov>=4.0.0",
+    "black>=23.0.0",
+    "ruff>=0.1.0",
+    "mypy>=1.0.0",
+    "typer-cli>=0.12.0",
+]
+
+
+[tool.black]
+line-length = 100
+target-version = ['py39', 'py310', 'py311', 'py312', 'py313']
+include = '\.pyi?$'
+exclude = '''
+/(
+    \.git
+  | \.venv
+  | \.uv
+  | build
+  | dist
+  | __pycache__
+)/
+'''
+
+[tool.ruff]
+line-length = 100
+target-version = "py39"
+select = [
+    "E",  # pycodestyle errors
+    "W",  # pycodestyle warnings
+    "F",  # pyflakes
+    "I",  # isort
+    "C",  # flake8-comprehensions
+    "B",  # flake8-bugbear
+]
+ignore = [
+    "E501",  # line too long (handled by black)
+    "B008",  # do not perform function calls in argument defaults
+    "C901",  # too complex
+]
+
+[tool.ruff.per-file-ignores]
+"__init__.py" = ["F401"]
+
+[tool.mypy]
+python_version = "3.9"
+warn_return_any = true
+warn_unused_configs = true
+disallow_untyped_defs = false
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+addopts = [
+    "--verbose",
+    "--cov=src",
+    "--cov-report=term-missing",
+    "--cov-report=html",
+]
