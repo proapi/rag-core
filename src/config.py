@@ -15,10 +15,32 @@ load_dotenv()
 # Module-level logger
 logger = logging.getLogger(__name__)
 
+# Set threading environment variables to prevent fork-related deadlocks
+# These are defensive settings - worker.py sets them explicitly, but we set them
+# here as well in case config.py is imported first or by other entry points.
+# Only set if not already configured.
+if "OMP_NUM_THREADS" not in os.environ:
+    os.environ["OMP_NUM_THREADS"] = "1"
+if "MKL_NUM_THREADS" not in os.environ:
+    os.environ["MKL_NUM_THREADS"] = "1"
+if "OPENBLAS_NUM_THREADS" not in os.environ:
+    os.environ["OPENBLAS_NUM_THREADS"] = "1"
+if "VECLIB_MAXIMUM_THREADS" not in os.environ:
+    os.environ["VECLIB_MAXIMUM_THREADS"] = "1"
+if "NUMEXPR_NUM_THREADS" not in os.environ:
+    os.environ["NUMEXPR_NUM_THREADS"] = "1"
+
 # Set tokenizers parallelism to avoid fork warnings
-# This is set here as a fallback if not specified in .env
 if "TOKENIZERS_PARALLELISM" not in os.environ:
     os.environ["TOKENIZERS_PARALLELISM"] = "false"
+
+# Disable GPU/CUDA detection to prevent fork-related deadlocks with PyTorch
+# This is defensive - worker.py sets these explicitly, but we set them here too
+# in case config.py is imported first or by other entry points.
+if "CUDA_VISIBLE_DEVICES" not in os.environ:
+    os.environ["CUDA_VISIBLE_DEVICES"] = ""
+if "PYTORCH_ENABLE_MPS_FALLBACK" not in os.environ:
+    os.environ["PYTORCH_ENABLE_MPS_FALLBACK"] = "0"
 
 
 class Config:
@@ -27,7 +49,8 @@ class Config:
     # API Configuration
     OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "")
     LLM_MODEL: str = os.getenv("LLM_MODEL", "openai/gpt-4-turbo")
-    EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
+    # Lightweight embedding model - only 22MB, fast initialization
+    EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
 
     # HTTP API Authentication
     API_TOKEN: str = os.getenv("RAG_API_TOKEN", "")

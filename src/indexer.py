@@ -59,27 +59,55 @@ class RAGIndexer:
         """
         # Skip if already loaded
         if self._embeddings_loaded:
+            logger.debug("Embedding model already loaded, skipping initialization")
             return
 
-        logger.info(f"Loading embedding model: {self.embedding_model_name}")
+        logger.info(f"Starting embedding model initialization: {self.embedding_model_name}")
+        logger.info("This may take a few moments on first run (downloading model)...")
+
         try:
             # Lazy import heavy deps
-            from llama_index.embeddings.huggingface import HuggingFaceEmbedding
+            logger.info("Importing LLAMAIndex settings...")
             from llama_index.core import Settings
+            logger.info("Importing HuggingFace dependencies...")
+            from llama_index.embeddings.huggingface import HuggingFaceEmbedding
+
+            logger.info(f"Creating embedding model instance (device: cpu)...")
 
             # Prefer safe CPU by default in background jobs
+            # trust_remote_code=False for security (only use trusted models)
             embed_model = HuggingFaceEmbedding(
                 model_name=self.embedding_model_name,
                 device="cpu",
+                trust_remote_code=False,  # Security: don't execute remote code
             )
+
+            logger.info("Setting global embedding model in LlamaIndex Settings...")
             Settings.embed_model = embed_model
             self._embeddings_loaded = True
-            logger.info("Embedding model loaded successfully")
+
+            logger.info(f"✓ Embedding model '{self.embedding_model_name}' loaded successfully")
+
         except ImportError as e:
-            logger.error(f"Failed to import embedding dependencies: {e}")
+            error_msg = f"Failed to import embedding dependencies: {e}"
+            logger.error(error_msg)
+            logger.error("Make sure llama-index-embeddings-huggingface is installed")
             raise EmbeddingError(f"Missing required dependencies: {e}")
+        except OSError as e:
+            # This often happens when model download fails or cache issues
+            error_msg = f"Failed to download/load model files: {e}"
+            logger.error(error_msg)
+            logger.error("Possible causes: network issues, disk space, corrupted cache")
+            logger.error("Try clearing HuggingFace cache: rm -rf ~/.cache/huggingface/")
+            raise EmbeddingError(f"Model file error for '{self.embedding_model_name}': {e}")
+        except RuntimeError as e:
+            error_msg = f"Runtime error during model initialization: {e}"
+            logger.error(error_msg)
+            logger.error("This may indicate insufficient memory or incompatible model")
+            raise EmbeddingError(f"Runtime error loading '{self.embedding_model_name}': {e}")
         except Exception as e:
-            logger.error(f"Failed to load embedding model: {e}")
+            error_msg = f"Unexpected error loading embedding model: {e}"
+            logger.exception(error_msg)  # Include full traceback
             raise EmbeddingError(f"Failed to initialize embedding model '{self.embedding_model_name}': {e}")
 
     def create_index(

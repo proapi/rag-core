@@ -4,6 +4,7 @@ Main CLI interface for the RAG system using Typer.
 
 import json
 import logging
+import time
 from enum import Enum
 from pathlib import Path
 from typing import Optional, List
@@ -19,6 +20,7 @@ from src.config import config
 from src.indexer import RAGIndexer
 from src.query_engine import QueryEngine
 from src.document_loader import DocumentLoader
+from src.index_status import status_tracker
 
 # Logger will be configured by setup_logging() in cli()
 logger = logging.getLogger(__name__)
@@ -144,6 +146,8 @@ def index(
         $ rag index --force  # Rebuild existing index
         $ rag index --dry-run  # Preview without indexing
     """
+    start_time = time.time()
+
     try:
         # Validate configuration
         config.validate()
@@ -172,6 +176,14 @@ def index(
             console.print(f"\n[dim]Total: {len(files)} files[/dim]")
             return
 
+        # Update status: Starting indexing
+        status_tracker.start_indexing(force_rebuild=force)
+        status_tracker.update_progress(
+            total_files=file_count,
+            files_processed=0,
+            current_file="Initializing..."
+        )
+
         # Create indexer and index documents
         with Progress(
             SpinnerColumn(),
@@ -181,22 +193,42 @@ def index(
             task = progress.add_task("Creating vector index...", total=None)
 
             indexer = RAGIndexer()
+
+            # Update status: Processing
+            status_tracker.update_progress(
+                total_files=file_count,
+                files_processed=0,
+                current_file="Loading documents..."
+            )
+
             indexer.index_directory(directory=target_dir, force_rebuild=force)
 
             progress.update(task, completed=True)
 
         # Show stats
         stats = indexer.get_index_stats()
+        num_documents = stats.get('num_documents', 0)
+        duration = time.time() - start_time
+
+        # Update status: Completed
+        status_tracker.complete_indexing(
+            num_documents=num_documents,
+            duration_seconds=duration
+        )
+
         console.print("\n[bold green]✓ Indexing completed successfully![/bold green]")
-        console.print(f"Documents indexed: [bold]{stats.get('num_documents', 'N/A')}[/bold]")
+        console.print(f"Documents indexed: [bold]{num_documents}[/bold]")
         console.print(f"Storage location: {stats.get('storage_dir', 'N/A')}")
+        console.print(f"Duration: [bold]{duration:.2f}s[/bold]")
         if stats.get('last_indexed_at'):
             console.print(f"Last indexed: {stats['last_indexed_at']}")
 
     except ValueError as e:
+        status_tracker.fail_indexing(f"Configuration error: {str(e)}")
         console.print(f"[bold red]Configuration Error:[/bold red] {str(e)}")
         raise typer.Exit(code=1)
     except Exception as e:
+        status_tracker.fail_indexing(str(e))
         console.print(f"[bold red]Error:[/bold red] {str(e)}")
         logger.exception("Failed to index documents")
         raise typer.Exit(code=1)

@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import logging
 import os
+import subprocess
+import sys
 from pathlib import Path
-from typing import AsyncGenerator, Dict, Optional
+from typing import AsyncGenerator, Dict, Optional, Any
 
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
@@ -32,8 +34,7 @@ except Exception:  # pragma: no cover - very old Python
 from src.config import config
 from src.indexer import RAGIndexer
 from src.query_engine import QueryEngine
-from src.queue import get_indexing_queue, check_redis_connection
-from src.tasks import get_job_result, run_document_indexing, worker_ping
+from src.index_status import status_tracker, IndexStatus
 from src.exceptions import (
     IndexNotFoundError,
     IndexCreationError,
@@ -309,42 +310,64 @@ def create_app() -> FastAPI:
     @app.post("/index/build", response_model=Dict[str, str], tags=["index"])
     def build_index(req: BuildIndexRequest) -> Dict[str, str]:
         """
-        Enqueue a background job to build the index.
+        Start indexing in a background process.
 
-        Returns immediately with a job_id that can be used to check the status.
+        Returns immediately with status information.
+        Use GET /index/status to check progress.
         """
-        # Check Redis connection
-        if not check_redis_connection():
-            raise HTTPException(
-                status_code=503,
-                detail="Redis is not available. Cannot enqueue background job."
-            )
-
         try:
-            # Enqueue the indexing job
-            queue = get_indexing_queue()
+            # Check if already running
+            current_status = status_tracker.get_status()
+            if current_status.get("status") == IndexStatus.RUNNING:
+                return {
+                    "status": "already_running",
+                    "message": "Indexing is already in progress. Use GET /index/status to check progress."
+                }
 
-            # Enqueue the task function directly (not by string path)
-            # This is the correct way to use RQ and prevents worker execution issues
-            job = queue.enqueue(
-                run_document_indexing,
-                force_rebuild=req.force,
-                job_timeout="1h",  # Long timeout for CPU-intensive work
-                result_ttl=86400,  # Keep result for 24 hours
-                failure_ttl=86400,  # Keep failed job info for 24 hours
+            # Mark as started
+            status_tracker.start_indexing(force_rebuild=req.force)
+
+            # Build command to execute
+            # Use 'uv run rag index' to leverage the existing CLI with proper environment
+            cmd = ["uv", "run", "rag", "index"]
+            if req.force:
+                cmd.append("--force")
+
+            # Launch subprocess in background (detached from API server)
+            logger.info(f"Starting background indexing process: {' '.join(cmd)}")
+            subprocess.Popen(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,  # Detach from parent process
+                cwd=config.BASE_DIR,  # Run from project root
             )
 
-            logger.info(f"Enqueued indexing job: {job.id} with force_rebuild={req.force}")
+            logger.info(f"Indexing process started with force_rebuild={req.force}")
 
             return {
-                "status": "Job enqueued successfully",
-                "job_id": job.id,
-                "message": f"Indexing job started. Use GET /jobs/{job.id} to check status."
+                "status": "started",
+                "message": "Indexing started in background process. Use GET /index/status to check progress."
             }
 
         except Exception as e:
-            logger.exception("Failed to enqueue indexing job: %s", e)
-            raise HTTPException(status_code=500, detail=f"Failed to enqueue indexing job: {e}")
+            logger.exception("Failed to start indexing process: %s", e)
+            status_tracker.fail_indexing(str(e))
+            raise HTTPException(status_code=500, detail=f"Failed to start indexing: {e}")
+
+    @app.get("/index/status", response_model=Dict[str, Any], tags=["index"])
+    def get_index_status() -> Dict[str, Any]:
+        """
+        Get current indexing status.
+
+        Returns status information including progress if available.
+        """
+        try:
+            status = status_tracker.get_status()
+            return status
+        except Exception as e:
+            logger.exception("Failed to get index status: %s", e)
+            raise HTTPException(status_code=500, detail=f"Failed to get status: {e}")
 
     @app.post("/index/reset", response_model=IndexOperationResponse, tags=["index"])
     def reset_index() -> IndexOperationResponse:
