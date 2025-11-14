@@ -58,3 +58,7 @@ misc/
 
 # Quick todos
 TODO.md
+
+# Kamal deploy configuration
+.kamal/
+config/
