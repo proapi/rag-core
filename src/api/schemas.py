@@ -13,6 +13,10 @@ class HealthResponse(BaseModel):
     index_status: Optional[str] = Field(default=None, description="Index status summary")
 
 
+class UpResponse(BaseModel):
+    status: str = Field(description="Up status")
+
+
 class ConfigResponse(BaseModel):
     settings: Dict[str, Any] = Field(description="Current configuration settings (sanitized)")
 

@@ -50,6 +50,7 @@ from .schemas import (
     ConfigResponse,
     DocumentInfo,
     HealthResponse,
+    UpResponse,
     IndexOperationResponse,
     QueryRequest,
     QueryResponse,
@@ -140,6 +141,7 @@ def create_app() -> FastAPI:
 
     # Authentication middleware: protect all routes except public ones
     PUBLIC_PATHS = {
+        "/up",
         "/health",
         "/docs",
         "/redoc",
@@ -194,6 +196,10 @@ def create_app() -> FastAPI:
             logger.warning("Index not ready at startup: %s", e)
 
     # ----------- Health & Info -----------
+    @app.get("/up", response_model=UpResponse, tags=["meta"], openapi_extra={"security": []})
+    def up() -> UpResponse:
+        return UpResponse(status="ok")
+
     @app.get("/health", response_model=HealthResponse, tags=["meta"], openapi_extra={"security": []})
     def health() -> HealthResponse:
         idx = indexer.get_index()
