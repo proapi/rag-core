@@ -24,7 +24,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from fastapi.openapi.utils import get_openapi
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 
 try:  # Python 3.8+
     from importlib.metadata import version as pkg_version, PackageNotFoundError
@@ -50,7 +50,6 @@ from .schemas import (
     ConfigResponse,
     DocumentInfo,
     HealthResponse,
-    UpResponse,
     IndexOperationResponse,
     QueryRequest,
     QueryResponse,
@@ -196,9 +195,9 @@ def create_app() -> FastAPI:
             logger.warning("Index not ready at startup: %s", e)
 
     # ----------- Health & Info -----------
-    @app.get("/up", response_model=UpResponse, tags=["meta"], openapi_extra={"security": []})
-    def up() -> UpResponse:
-        return UpResponse(status="ok")
+    @app.get("/up", tags=["meta"], openapi_extra={"security": []})
+    def up() -> Response:
+        return Response(status_code=200)
 
     @app.get("/health", response_model=HealthResponse, tags=["meta"], openapi_extra={"security": []})
     def health() -> HealthResponse:
