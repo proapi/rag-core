@@ -62,11 +62,6 @@ ENV PYTHONUNBUFFERED=1 \
 # Expose API port (can be overridden via PORT environment variable)
 EXPOSE ${PORT}
 
-# Health check for container orchestration
-# Uses PORT environment variable (defaults to 8000)
-HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
-    CMD python -c "import os, urllib.request; urllib.request.urlopen(f'http://localhost:{os.getenv(\"PORT\", \"8000\")}/up').read()" || exit 1
-
 # Switch to non-root user for security
 USER app
 
