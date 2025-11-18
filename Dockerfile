@@ -1,7 +1,7 @@
 # ============================================
 # Builder Stage: Install dependencies
 # ============================================
-FROM python:3.13 AS builder
+FROM python:3.13-slim AS builder
 
 # Install uv package manager
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
@@ -23,7 +23,7 @@ RUN uv sync --frozen --no-cache --no-dev
 # ============================================
 # Runtime Stage: Minimal production image
 # ============================================
-FROM python:3.13 AS runtime
+FROM python:3.13-slim AS runtime
 
 LABEL org.opencontainers.image.source=https://github.com/proapi/rag-core
 LABEL org.opencontainers.image.description="Production-ready RAG API service"
