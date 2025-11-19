@@ -6,7 +6,7 @@ A simple yet powerful Retrieval-Augmented Generation (RAG) system built with Lla
 
 - **Multiple File Type Support**: Process `.txt`, `.md`, `.pdf`, `.docx`, `.py`, `.json`, and more
 - **OpenRouter Integration**: Use any LLM available through OpenRouter (GPT-4, Claude, Gemini, etc.)
-- **Local Embeddings**: Free embeddings using HuggingFace models
+- **Local Embeddings**: Free embeddings using FastEmbed models
 - **Persistent Storage**: Index once, query multiple times
 - **Interactive Chat**: Chat interface for ongoing conversations
 - **Source Citations**: See which documents were used to answer your questions
@@ -307,16 +307,16 @@ uv run rag reset --force
 
 All configuration is managed through environment variables in the `.env` file:
 
-| Variable | Description | Default |
-|----------|-------------|---------|
-| `OPENROUTER_API_KEY` | Your OpenRouter API key | Required |
-| `LLM_MODEL` | Model to use for responses | `openai/gpt-4-turbo` |
-| `EMBEDDING_MODEL` | HuggingFace model for embeddings | `BAAI/bge-small-en-v1.5` |
-| `CHUNK_SIZE` | Size of text chunks for indexing | `1024` |
-| `CHUNK_OVERLAP` | Overlap between chunks | `200` |
+| Variable | Description                           | Default |
+|----------|---------------------------------------|---------|
+| `OPENROUTER_API_KEY` | Your OpenRouter API key               | Required |
+| `LLM_MODEL` | Model to use for responses            | `openai/gpt-4-turbo` |
+| `EMBEDDING_MODEL` | FastEmbed model for embeddings        | `BAAI/bge-small-en-v1.5` |
+| `CHUNK_SIZE` | Size of text chunks for indexing      | `1024` |
+| `CHUNK_OVERLAP` | Overlap between chunks                | `200` |
 | `TOP_K` | Number of relevant chunks to retrieve | `5` |
-| `TEMPERATURE` | LLM temperature (0-1) | `0.7` |
-| `MAX_TOKENS` | Maximum tokens in response | `1000` |
+| `TEMPERATURE` | LLM temperature (0-1)                 | `0.7` |
+| `MAX_TOKENS` | Maximum tokens in response            | `1000` |
 
 ### Supported LLM Models
 
@@ -367,7 +367,7 @@ rag-core/
 
 2. **Chunking**: Documents are split into smaller chunks (default: 1024 tokens) with overlap for better context.
 
-3. **Embedding**: Each chunk is converted to a vector embedding using a HuggingFace model (runs locally, no API costs).
+3. **Embedding**: Each chunk is converted to a vector embedding using a FastEmbed model (runs locally, no API costs).
 
 4. **Indexing**: Embeddings are stored in a vector database (ChromaDB) for fast retrieval.
 
@@ -441,7 +441,7 @@ Try reducing `CHUNK_SIZE` or the number of documents you're indexing.
 
 ## Cost Considerations
 
-- **Embeddings**: FREE (runs locally using HuggingFace)
+- **Embeddings**: FREE (runs locally using FastEmbed)
 - **Vector Storage**: FREE (ChromaDB, stored locally)
 - **LLM Queries**: Paid (through OpenRouter, varies by model)
   - GPT-3.5-Turbo: ~$0.001 per query

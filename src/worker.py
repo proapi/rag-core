@@ -12,54 +12,6 @@ Usage:
     rag-worker
 """
 
-import os
-
-# ==================================================================================
-# CRITICAL: Set threading environment variables BEFORE any other imports!
-# ==================================================================================
-# This prevents a deadlock when PyTorch/HuggingFace models are imported in forked
-# worker processes. RQ uses fork() to create worker processes, and libraries like
-# PyTorch initialize OpenMP/MKL thread pools. If these thread pools are initialized
-# before the fork, the child process inherits a corrupted state (threads don't
-# survive fork), causing the worker to hang indefinitely.
-#
-# Setting these variables to "1" forces single-threaded execution within these
-# libraries, which is fork-safe. Parallelism is achieved by running multiple
-# worker processes, NOT through multi-threading within a single job.
-#
-# DO NOT REMOVE OR MOVE THESE LINES - they must execute before torch/numpy imports!
-# ==================================================================================
-
-os.environ["OMP_NUM_THREADS"] = "1"           # OpenMP threads
-os.environ["MKL_NUM_THREADS"] = "1"           # Intel MKL threads
-os.environ["OPENBLAS_NUM_THREADS"] = "1"      # OpenBLAS threads
-os.environ["VECLIB_MAXIMUM_THREADS"] = "1"   # macOS Accelerate framework
-os.environ["NUMEXPR_NUM_THREADS"] = "1"       # NumExpr threads
-
-# ==================================================================================
-# CRITICAL: Disable GPU/CUDA detection to prevent fork-related deadlock
-# ==================================================================================
-# PyTorch and HuggingFace Transformers attempt to detect and initialize GPU/CUDA
-# devices when imported. GPU driver state (CUDA context, device handles, etc.)
-# does NOT survive fork() cleanly - the forked child process inherits corrupted
-# GPU state, causing PyTorch to hang indefinitely when it tries to communicate
-# with the GPU driver.
-#
-# This is a well-known PyTorch limitation when using multiprocessing with fork:
-# https://pytorch.org/docs/stable/notes/multiprocessing.html
-#
-# Setting CUDA_VISIBLE_DEVICES="" makes PyTorch skip ALL GPU detection entirely,
-# forcing CPU-only execution. Since we're running background jobs via RQ (which
-# uses fork()), and our embedding models are lightweight enough for CPU, this is
-# the safest approach.
-#
-# DO NOT REMOVE - without this, worker will hang when loading HuggingFace models!
-# ==================================================================================
-
-os.environ["CUDA_VISIBLE_DEVICES"] = ""              # No CUDA devices visible
-os.environ["PYTORCH_ENABLE_MPS_FALLBACK"] = "0"      # Disable macOS Metal Performance Shaders
-
-# Now safe to import other modules
 import logging
 import sys
 

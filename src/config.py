@@ -49,8 +49,9 @@ class Config:
     # API Configuration
     OPENROUTER_API_KEY: str = os.getenv("OPENROUTER_API_KEY", "")
     LLM_MODEL: str = os.getenv("LLM_MODEL", "openai/gpt-4-turbo")
-    # Lightweight embedding model - only 22MB, fast initialization
-    EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "sentence-transformers/all-MiniLM-L6-v2")
+    # FastEmbed model - uses ONNX Runtime (much lighter than PyTorch)
+    # Supported models: BAAI/bge-small-en-v1.5, sentence-transformers/all-MiniLM-L6-v2
+    EMBEDDING_MODEL: str = os.getenv("EMBEDDING_MODEL", "BAAI/bge-small-en-v1.5")
 
     # HTTP API Authentication
     API_TOKEN: str = os.getenv("RAG_API_TOKEN", "")

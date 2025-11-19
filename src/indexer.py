@@ -2,7 +2,7 @@
 Indexer module for creating and managing vector indexes.
 
 This module avoids importing heavy ML libraries at import time to keep RQ workers
-responsive. All llama_index / huggingface imports are performed lazily inside
+responsive. All llama_index / embeddings imports are performed lazily inside
 methods right before use.
 """
 
@@ -36,7 +36,7 @@ class RAGIndexer:
 
         Args:
             storage_dir: Directory for storing the index. Defaults to config.STORAGE_DIR.
-            embedding_model: HuggingFace model for embeddings. Defaults to config.EMBEDDING_MODEL.
+            embedding_model: FastEmbed model for embeddings. Defaults to config.EMBEDDING_MODEL.
         """
         self.storage_dir = storage_dir or config.STORAGE_DIR
         self.embedding_model_name = embedding_model or config.EMBEDDING_MODEL
@@ -69,17 +69,15 @@ class RAGIndexer:
             # Lazy import heavy deps
             logger.info("Importing LLAMAIndex settings...")
             from llama_index.core import Settings
-            logger.info("Importing HuggingFace dependencies...")
-            from llama_index.embeddings.huggingface import HuggingFaceEmbedding
+            logger.info("Importing FastEmbed dependencies...")
+            from llama_index.embeddings.fastembed import FastEmbedEmbedding
 
-            logger.info(f"Creating embedding model instance (device: cpu)...")
+            logger.info(f"Creating embedding model instance...")
 
-            # Prefer safe CPU by default in background jobs
-            # trust_remote_code=False for security (only use trusted models)
-            embed_model = HuggingFaceEmbedding(
+            # FastEmbed uses ONNX Runtime - much lighter than PyTorch
+            # Automatically uses CPU efficiently
+            embed_model = FastEmbedEmbedding(
                 model_name=self.embedding_model_name,
-                device="cpu",
-                trust_remote_code=False,  # Security: don't execute remote code
             )
 
             logger.info("Setting global embedding model in LlamaIndex Settings...")
@@ -91,14 +89,13 @@ class RAGIndexer:
         except ImportError as e:
             error_msg = f"Failed to import embedding dependencies: {e}"
             logger.error(error_msg)
-            logger.error("Make sure llama-index-embeddings-huggingface is installed")
+            logger.error("Make sure llama-index-embeddings-fastembed is installed")
             raise EmbeddingError(f"Missing required dependencies: {e}")
         except OSError as e:
             # This often happens when model download fails or cache issues
             error_msg = f"Failed to download/load model files: {e}"
             logger.error(error_msg)
             logger.error("Possible causes: network issues, disk space, corrupted cache")
-            logger.error("Try clearing HuggingFace cache: rm -rf ~/.cache/huggingface/")
             raise EmbeddingError(f"Model file error for '{self.embedding_model_name}': {e}")
         except RuntimeError as e:
             error_msg = f"Runtime error during model initialization: {e}"

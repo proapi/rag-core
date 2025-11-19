@@ -20,6 +20,10 @@ COPY pyproject.toml uv.lock README.md ./
 # --no-dev: Skip development dependencies
 RUN uv sync --frozen --no-cache --no-dev
 
+# Gains a little bit of space on the final container
+# Ensures wheels/caches aren’t included in the venv
+RUN find /app/.venv -name "__pycache__" -type d -exec rm -rf {} +
+
 # ============================================
 # Runtime Stage: Minimal production image
 # ============================================
@@ -35,9 +39,6 @@ RUN groupadd -r app && \
 
 # Set working directory
 WORKDIR /app
-
-# Copy uv binary from builder
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
 
 # Copy virtual environment from builder stage
 COPY --from=builder --chown=app:app /app/.venv /app/.venv
@@ -65,6 +66,5 @@ EXPOSE ${PORT}
 # Switch to non-root user for security
 USER app
 
-# Run the application
-#CMD ["uv", "run", "rag-api"]
-CMD ["uv", "run", "uvicorn", "src.api.server:app", "--host", "0.0.0.0", "--port", "8000"]
+# Run the application (using shell to expand $PORT environment variable)
+CMD ["/bin/sh", "-c", "/app/.venv/bin/uvicorn src.api.server:app --host 0.0.0.0 --port $PORT"]

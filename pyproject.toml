@@ -24,14 +24,15 @@ classifiers = [
 
 dependencies = [
     # Core RAG Framework (Python 3.12+ compatible)
-    "llama-index>=0.11.0",
+    "llama-index-core>=0.14",
+    "llama-index-readers-file",
 
     # LLM Integration
     "llama-index-llms-openrouter",
 
-    # Embeddings
-    "llama-index-embeddings-huggingface",
-    "sentence-transformers",
+    # Embeddings (FastEmbed uses ONNX Runtime - much lighter than PyTorch)
+    "llama-index-embeddings-fastembed",
+    "fastembed",
 
     # Document Parsing
     "pypdf",

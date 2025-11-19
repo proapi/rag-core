@@ -22,7 +22,7 @@ def run_document_indexing(
 
     This is a CPU-intensive operation that:
     1. Loads documents from the storage directory
-    2. Generates embeddings using local HuggingFace model
+    2. Generates embeddings using local FastEmbed model
     3. Stores vectors in ChromaDB
     4. Persists the index to disk
 
