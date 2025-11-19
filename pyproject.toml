@@ -60,6 +60,9 @@ dependencies = [
 
     # Logging
     "concurrent-log-handler>=0.9.25",
+
+    # Typer CLI functionality
+    "typer-cli>=0.12.0",
 ]
 
 [project.optional-dependencies]
@@ -69,7 +72,6 @@ dev = [
     "black>=23.0.0",
     "ruff>=0.1.0",
     "mypy>=1.0.0",
-    "typer-cli>=0.12.0",
 ]
 
 [project.scripts]

@@ -66,4 +66,5 @@ EXPOSE ${PORT}
 USER app
 
 # Run the application
-CMD ["uv", "run", "rag-api"]
+#CMD ["uv", "run", "rag-api"]
+CMD ["uv", "run", "uvicorn", "src.api.server:app", "--host", "0.0.0.0", "--port", "8000"]
