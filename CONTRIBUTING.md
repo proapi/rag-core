@@ -15,7 +15,7 @@ Thank you for your interest in contributing to the RAG System! This document pro
 ```bash
 # Clone the repository
 git clone <repository-url>
-cd rag-system
+cd rag-core
 
 # Run the setup script
 ./setup.sh
@@ -100,7 +100,7 @@ make test
 ## Project Structure
 
 ```
-rag-system/
+rag-core/
 ├── src/
 │   ├── __init__.py
 │   ├── config.py           # Configuration management

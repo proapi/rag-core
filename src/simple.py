@@ -31,7 +31,7 @@ def create_app() -> FastAPI:
         ),
         contact={
             "name": "RAG System",
-            "url": "https://github.com/yourusername/rag-system",
+            "url": "https://github.com/proapi/rag-core",
         },
         license_info={"name": "MIT"},
         # Custom Swagger UI with token persistence

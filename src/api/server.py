@@ -68,10 +68,10 @@ query_engine = QueryEngine(indexer=indexer)
 
 def get_service_version() -> str:
     try:
-        return pkg_version("rag-system")
+        return pkg_version("rag-core")
     except PackageNotFoundError:
         # Fallback if running from source without install
-        return os.getenv("RAG_SYSTEM_VERSION", "0.0.0-dev")
+        return os.getenv("RAG_CORE_VERSION", "0.0.0-dev")
 
 
 def create_app() -> FastAPI:
@@ -94,7 +94,7 @@ def create_app() -> FastAPI:
         ),
         contact={
             "name": "RAG System",
-            "url": "https://github.com/yourusername/rag-system",
+            "url": "https://github.com/proapi/rag-core",
         },
         license_info={"name": "MIT"},
         # Custom Swagger UI with token persistence

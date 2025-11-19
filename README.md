@@ -46,7 +46,7 @@ powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
 1. **Clone or download the project**
 
 ```bash
-cd rag-system
+cd rag-core
 ```
 
 2. **Install dependencies** (UV handles everything automatically!)
@@ -344,7 +344,7 @@ The system can process the following file types:
 ## Project Structure
 
 ```
-rag-system/
+rag-core/
    src/
       __init__.py
       config.py           # Configuration management

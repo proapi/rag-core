@@ -1,5 +1,5 @@
 [project]
-name = "rag-system"
+name = "rag-core"
 version = "1.0.0"
 description = "A simple RAG system using LlamaIndex and OpenRouter"
 readme = "README.md"
@@ -80,10 +80,10 @@ rag-api = "src.api.server:run"
 rag-worker = "src.worker:run_worker"
 
 [project.urls]
-Homepage = "https://github.com/yourusername/rag-system"
-Documentation = "https://github.com/yourusername/rag-system#readme"
-Repository = "https://github.com/yourusername/rag-system"
-Issues = "https://github.com/yourusername/rag-system/issues"
+Homepage = "https://github.com/proapi/rag-core"
+Documentation = "https://github.com/proapi/rag-core#readme"
+Repository = "https://github.com/proapi/rag-core"
+Issues = "https://github.com/proapi/rag-core/issues"
 
 [build-system]
 requires = ["hatchling"]

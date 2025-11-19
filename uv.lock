@@ -3522,7 +3522,7 @@ wheels = [
 ]
 
 [[package]]
-name = "rag-system"
+name = "rag-core"
 version = "1.0.0"
 source = { editable = "." }
 dependencies = [
