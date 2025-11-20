@@ -50,8 +50,8 @@ COPY --chown=app:app pyproject.toml ./
 COPY --chown=app:app README.md ./
 
 # Create directories for runtime data with proper permissions
-RUN mkdir -p storage logs && \
-    chown -R app:app storage logs
+RUN mkdir -p data logs storage tmp && \
+    chown -R app:app data logs storage tmp
 
 # Environment variables
 ENV PYTHONUNBUFFERED=1 \
