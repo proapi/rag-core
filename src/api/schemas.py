@@ -67,6 +67,9 @@ class StatsResponse(BaseModel):
     storage_dir: Optional[str] = None
     embedding_model: Optional[str] = None
     last_indexed_at: Optional[str] = None
+    latest_operation_id: Optional[int] = None
+    operation_status: Optional[str] = None
+    operation_triggered_by: Optional[str] = None
     error: Optional[str] = None
 
 

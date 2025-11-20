@@ -21,6 +21,7 @@ from src.indexer import RAGIndexer
 from src.query_engine import QueryEngine
 from src.document_loader import DocumentLoader
 from src.index_status import status_tracker
+from src.database import index_db
 
 # Logger will be configured by setup_logging() in cli()
 logger = logging.getLogger(__name__)
@@ -201,7 +202,11 @@ def index(
                 current_file="Loading documents..."
             )
 
-            indexer.index_directory(directory=target_dir, force_rebuild=force)
+            index, operation_id = indexer.index_directory(
+                directory=target_dir,
+                force_rebuild=force,
+                triggered_by="cli"
+            )
 
             progress.update(task, completed=True)
 
@@ -217,6 +222,7 @@ def index(
         )
 
         console.print("\n[bold green]✓ Indexing completed successfully![/bold green]")
+        console.print(f"Index Operation ID: [bold cyan]#{operation_id}[/bold cyan]")
         console.print(f"Documents indexed: [bold]{num_documents}[/bold]")
         console.print(f"Storage location: {stats.get('storage_dir', 'N/A')}")
         console.print(f"Duration: [bold]{duration:.2f}s[/bold]")
@@ -415,6 +421,13 @@ def stats(
     try:
         indexer = RAGIndexer()
         stats_data = indexer.get_index_stats()
+
+        # Get latest index operation from database
+        latest_op = index_db.get_latest_completed_operation()
+        if latest_op:
+            stats_data['latest_operation_id'] = latest_op['id']
+            stats_data['operation_status'] = latest_op['status']
+            stats_data['operation_triggered_by'] = latest_op['triggered_by']
 
         if output_format == OutputFormat.json:
             console.print(json.dumps(stats_data, indent=2))

@@ -35,6 +35,9 @@ from src.config import config
 from src.indexer import RAGIndexer
 from src.query_engine import QueryEngine
 from src.index_status import status_tracker, IndexStatus
+from src.database import index_db
+from src.tasks import get_job_result, worker_ping
+from src.queue import check_redis_connection, get_indexing_queue
 from src.exceptions import (
     IndexNotFoundError,
     IndexCreationError,
@@ -389,6 +392,14 @@ def create_app() -> FastAPI:
     @app.get("/index/stats", response_model=StatsResponse, tags=["index"])
     def index_stats() -> StatsResponse:
         stats = indexer.get_index_stats()
+
+        # Add latest operation info from database
+        latest_op = index_db.get_latest_completed_operation()
+        if latest_op:
+            stats['latest_operation_id'] = latest_op['id']
+            stats['operation_status'] = latest_op['status']
+            stats['operation_triggered_by'] = latest_op['triggered_by']
+
         return StatsResponse(**stats)
 
     # ----------- Job Status -----------
@@ -456,8 +467,13 @@ def create_app() -> FastAPI:
             note = None
             if auto_index:
                 try:
-                    indexer.index_directory(directory=data_dir, force_rebuild=False)
+                    _, operation_id = indexer.index_directory(
+                        directory=data_dir,
+                        force_rebuild=False,
+                        triggered_by="api"
+                    )
                     indexed = True
+                    note = f"Indexed with operation ID #{operation_id}"
                 except (DocumentLoadError, IndexCreationError, StorageError, EmbeddingError) as e:
                     # Non-fatal: file saved, index unchanged
                     note = f"Saved, but not indexed automatically: {e}"

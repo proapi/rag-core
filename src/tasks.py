@@ -80,28 +80,27 @@ def run_document_indexing(
         indexer = RAGIndexer()
         logger.info(f"RAGIndexer created with storage_dir: {indexer.storage_dir}")
 
-        # Build index
+        # Build index (with database tracking)
         logger.info("Building index with embeddings (this may take a while)...")
-        indexer.create_index(documents, show_progress=False)
-        logger.info("Index created successfully")
-
-        # Save index
-        logger.info("Saving index to disk...")
-        indexer.save_index()
-        logger.info(f"Index saved to {indexer.storage_dir}")
-
-        # Update timestamp
-        logger.info("Updating last indexed timestamp...")
-        indexer.update_last_indexed_timestamp()
-        logger.info("Timestamp updated")
+        index, operation_id = indexer.index_directory(
+            directory=dir_path,
+            force_rebuild=force_rebuild,
+            triggered_by="worker"
+        )
+        logger.info(f"Index created successfully with operation_id: {operation_id}")
 
         end_time = datetime.datetime.now(datetime.UTC)
         duration = (end_time - start_time).total_seconds()
 
+        # Get stats to count documents
+        stats = indexer.get_index_stats()
+        num_documents = stats.get('num_documents', 0)
+
         result = {
             "status": "success",
-            "message": f"Successfully indexed {len(documents)} documents",
-            "num_documents": len(documents),
+            "message": f"Successfully indexed {num_documents} documents",
+            "operation_id": operation_id,
+            "num_documents": num_documents,
             "timestamp": end_time.isoformat(),
             "duration_seconds": duration,
             "storage_dir": str(indexer.storage_dir),

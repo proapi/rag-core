@@ -80,6 +80,10 @@ class Config:
     STORAGE_DIR: Path = BASE_DIR / os.getenv("STORAGE_DIR", "storage")
     DATA_DIR: Path = BASE_DIR / os.getenv("DATA_DIR", "data")
 
+    # Database Configuration
+    # SQLite database for tracking index operations
+    DB_PATH: Path = STORAGE_DIR / os.getenv("DB_NAME", "db.sqlite3")
+
     # Indexing Configuration
     CHUNK_SIZE: int = int(os.getenv("CHUNK_SIZE", "1024"))
     CHUNK_OVERLAP: int = int(os.getenv("CHUNK_OVERLAP", "200"))

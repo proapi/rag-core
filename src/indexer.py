@@ -10,9 +10,10 @@ import json
 import logging
 from datetime import datetime
 from pathlib import Path
-from typing import List, Optional, Any
+from typing import List, Optional, Any, Tuple
 
 from src.config import config
+from src.database import index_db, IndexOperationStatus
 from src.exceptions import (
     IndexNotFoundError,
     IndexCreationError,
@@ -249,39 +250,90 @@ class RAGIndexer:
     def index_directory(
         self,
         directory: Optional[Path] = None,
-        force_rebuild: bool = False
-    ):
+        force_rebuild: bool = False,
+        triggered_by: str = "unknown"
+    ) -> Tuple[Any, int]:
         """
-        Index all documents in a directory.
+        Index all documents in a directory with database tracking.
 
         Args:
             directory: Directory containing documents. Defaults to config.DATA_DIR.
             force_rebuild: If True, rebuild index even if it exists.
+            triggered_by: Source of the operation ('cli' or 'api'). Defaults to 'unknown'.
 
         Returns:
-            VectorStoreIndex instance.
+            Tuple of (VectorStoreIndex instance, operation_id).
 
         Raises:
             IndexCreationError: If index creation fails.
             StorageError: If saving the index fails.
         """
-        # Try to load existing index unless force rebuild
-        if not force_rebuild:
-            try:
-                return self.load_index()
-            except IndexNotFoundError:
-                logger.info("No existing index found, creating new one...")
+        # Create database record with SCHEDULED status
+        operation_id = index_db.create_index_operation(
+            triggered_by=triggered_by,
+            force_rebuild=force_rebuild,
+            embedding_model=self.embedding_model_name,
+            storage_dir=self.storage_dir,
+            data_dir=directory or config.DATA_DIR,
+        )
+        logger.info(f"Created index operation #{operation_id}")
 
-        # Load documents (import loader lazily to avoid heavy imports at module import)
-        from src.document_loader import DocumentLoader
-        loader = DocumentLoader(data_dir=directory)
-        documents = loader.load_documents()
+        try:
+            # Try to load existing index unless force rebuild
+            if not force_rebuild:
+                try:
+                    index = self.load_index()
+                    # Mark as completed immediately (no actual work done)
+                    index_db.update_status(
+                        operation_id=operation_id,
+                        status=IndexOperationStatus.COMPLETED,
+                        num_documents=len(self._index.docstore.docs) if self._index else 0,
+                        duration_seconds=0.0,
+                    )
+                    return index, operation_id
+                except IndexNotFoundError:
+                    logger.info("No existing index found, creating new one...")
 
-        # Create and save index
-        index = self.create_index(documents)
-        self.save_index()
+            # Update status to IN_PROGRESS
+            index_db.update_status(
+                operation_id=operation_id,
+                status=IndexOperationStatus.IN_PROGRESS
+            )
 
-        return index
+            start_time = datetime.utcnow()
+
+            # Load documents (import loader lazily to avoid heavy imports at module import)
+            from src.document_loader import DocumentLoader
+            loader = DocumentLoader(data_dir=directory)
+            documents = loader.load_documents()
+
+            # Create and save index
+            index = self.create_index(documents)
+            self.save_index()
+
+            # Calculate duration
+            end_time = datetime.utcnow()
+            duration = (end_time - start_time).total_seconds()
+
+            # Update status to COMPLETED
+            index_db.update_status(
+                operation_id=operation_id,
+                status=IndexOperationStatus.COMPLETED,
+                num_documents=len(documents),
+                duration_seconds=duration,
+            )
+
+            return index, operation_id
+
+        except Exception as e:
+            # Update status to ERROR
+            index_db.update_status(
+                operation_id=operation_id,
+                status=IndexOperationStatus.ERROR,
+                error_message=str(e),
+            )
+            logger.error(f"Index operation #{operation_id} failed: {e}")
+            raise
 
     def get_index(self) -> Optional[Any]:
         """
