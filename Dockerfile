@@ -40,6 +40,9 @@ RUN groupadd -r app && \
 # Set working directory
 WORKDIR /app
 
+# Copy uv binary from builder
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+
 # Copy virtual environment from builder stage
 COPY --from=builder --chown=app:app /app/.venv /app/.venv
 COPY --from=builder --chown=app:app /app/uv.lock ./
@@ -48,6 +51,7 @@ COPY --from=builder --chown=app:app /app/uv.lock ./
 COPY --chown=app:app src/ ./src/
 COPY --chown=app:app pyproject.toml ./
 COPY --chown=app:app README.md ./
+COPY --chown=app:app Makefile ./
 
 # Create directories for runtime data with proper permissions
 RUN mkdir -p data logs storage tmp && \
