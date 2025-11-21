@@ -96,3 +96,71 @@ class JobStatusResponse(BaseModel):
     ended_at: Optional[str] = Field(default=None, description="When the job ended")
     result: Optional[Dict[str, Any]] = Field(default=None, description="Job result if finished")
     error: Optional[str] = Field(default=None, description="Error message if failed")
+
+
+class StorageMetadata(BaseModel):
+    """Metadata from storage folder files"""
+
+    docstore_size_bytes: Optional[int] = Field(
+        default=None, description="Size of docstore.json file in bytes"
+    )
+    vector_store_size_bytes: Optional[int] = Field(
+        default=None, description="Size of vector store file in bytes"
+    )
+    index_store_size_bytes: Optional[int] = Field(
+        default=None, description="Size of index store file in bytes"
+    )
+    last_indexed_at: Optional[str] = Field(
+        default=None, description="Timestamp from last_indexed.json"
+    )
+    last_indexed_at_local: Optional[str] = Field(
+        default=None, description="Local timestamp from last_indexed.json"
+    )
+    current_status: Optional[str] = Field(
+        default=None, description="Current status from index_status.json"
+    )
+    status_message: Optional[str] = Field(
+        default=None, description="Status message from index_status.json"
+    )
+    status_updated_at: Optional[str] = Field(
+        default=None, description="When status was last updated"
+    )
+
+
+class IndexDetail(BaseModel):
+    """Comprehensive information about a single index operation"""
+
+    # Database operation data
+    operation_id: int = Field(description="Unique operation ID from database")
+    status: str = Field(description="Operation status (scheduled, in_progress, completed, error)")
+    embedding_model: str = Field(description="Embedding model used for this index")
+    storage_dir: str = Field(description="Storage directory path")
+    data_dir: str = Field(description="Data directory path")
+    chunk_size: int = Field(description="Chunk size used for indexing")
+    chunk_overlap: int = Field(description="Chunk overlap used for indexing")
+    top_k: int = Field(description="Top K value for retrieval")
+    force_rebuild: bool = Field(description="Whether this was a forced rebuild")
+    triggered_by: str = Field(description="How the operation was triggered (cli or api)")
+    num_documents: Optional[int] = Field(default=None, description="Number of documents indexed")
+    duration_seconds: Optional[float] = Field(
+        default=None, description="Duration of the operation in seconds"
+    )
+    error_message: Optional[str] = Field(default=None, description="Error message if failed")
+    scheduled_at: str = Field(description="When the operation was scheduled")
+    started_at: Optional[str] = Field(default=None, description="When the operation started")
+    completed_at: Optional[str] = Field(default=None, description="When the operation completed")
+    metadata: Optional[Dict[str, Any]] = Field(
+        default=None, description="Additional metadata as JSON"
+    )
+
+    # Storage metadata (only for the latest/most recent operation)
+    storage: Optional[StorageMetadata] = Field(
+        default=None, description="Storage folder metadata (for most recent index only)"
+    )
+
+
+class IndexesResponse(BaseModel):
+    """Response containing all index operations"""
+
+    total: int = Field(description="Total number of index operations")
+    indexes: List[IndexDetail] = Field(description="List of all index operations")

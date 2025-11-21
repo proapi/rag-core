@@ -53,11 +53,14 @@ from .schemas import (
     ConfigResponse,
     DocumentInfo,
     HealthResponse,
+    IndexDetail,
+    IndexesResponse,
     IndexOperationResponse,
     QueryRequest,
     QueryResponse,
     Source,
     StatsResponse,
+    StorageMetadata,
     UploadResponse,
     JobStatusResponse,
 )
@@ -75,6 +78,59 @@ def get_service_version() -> str:
     except PackageNotFoundError:
         # Fallback if running from source without install
         return os.getenv("RAG_CORE_VERSION", "0.0.0-dev")
+
+
+def gather_storage_metadata(storage_dir: Path) -> Optional[StorageMetadata]:
+    """
+    Gather metadata from storage folder files.
+
+    Returns StorageMetadata object with file sizes and status information,
+    or None if storage directory doesn't exist.
+    """
+    import json
+
+    if not storage_dir.exists():
+        return None
+
+    metadata = StorageMetadata()
+
+    # Get file sizes for main storage files
+    docstore_path = storage_dir / "docstore.json"
+    if docstore_path.exists():
+        metadata.docstore_size_bytes = docstore_path.stat().st_size
+
+    vector_store_path = storage_dir / "default__vector_store.json"
+    if vector_store_path.exists():
+        metadata.vector_store_size_bytes = vector_store_path.stat().st_size
+
+    index_store_path = storage_dir / "index_store.json"
+    if index_store_path.exists():
+        metadata.index_store_size_bytes = index_store_path.stat().st_size
+
+    # Read last_indexed.json
+    last_indexed_path = storage_dir / "last_indexed.json"
+    if last_indexed_path.exists():
+        try:
+            with open(last_indexed_path, "r") as f:
+                last_indexed_data = json.load(f)
+                metadata.last_indexed_at = last_indexed_data.get("last_indexed_at")
+                metadata.last_indexed_at_local = last_indexed_data.get("last_indexed_at_local")
+        except Exception as e:
+            logger.warning(f"Failed to read last_indexed.json: {e}")
+
+    # Read index_status.json
+    status_path = storage_dir / "index_status.json"
+    if status_path.exists():
+        try:
+            with open(status_path, "r") as f:
+                status_data = json.load(f)
+                metadata.current_status = status_data.get("status")
+                metadata.status_message = status_data.get("message")
+                metadata.status_updated_at = status_data.get("updated_at")
+        except Exception as e:
+            logger.warning(f"Failed to read index_status.json: {e}")
+
+    return metadata
 
 
 def create_app() -> FastAPI:
@@ -401,6 +457,70 @@ def create_app() -> FastAPI:
             stats['operation_triggered_by'] = latest_op['triggered_by']
 
         return StatsResponse(**stats)
+
+    @app.get("/indexes", response_model=IndexesResponse, tags=["index"])
+    def list_indexes() -> IndexesResponse:
+        """
+        List all index operations with complete metadata from database and storage.
+
+        Returns all index operations with their database records and storage metadata
+        for the most recent operation.
+        """
+        try:
+            # Get all operations from database (no pagination for now, use large limit)
+            operations = index_db.list_operations(status=None, limit=10000, offset=0)
+
+            # Get storage metadata for the most recent operation
+            storage_metadata = None
+            if operations:
+                # Only gather storage metadata once for the current/latest index
+                storage_dir = Path(config.STORAGE_DIR)
+                storage_metadata = gather_storage_metadata(storage_dir)
+
+            # Convert each operation to IndexDetail
+            index_details = []
+            for idx, op in enumerate(operations):
+                # Parse metadata JSON if present
+                metadata = None
+                if op.get('metadata'):
+                    try:
+                        import json
+                        metadata = json.loads(op['metadata']) if isinstance(op['metadata'], str) else op['metadata']
+                    except Exception as e:
+                        logger.warning(f"Failed to parse metadata for operation {op['id']}: {e}")
+                        metadata = None
+
+                # Only attach storage metadata to the first (most recent) operation
+                index_detail = IndexDetail(
+                    operation_id=op['id'],
+                    status=op['status'],
+                    embedding_model=op['embedding_model'],
+                    storage_dir=op['storage_dir'],
+                    data_dir=op['data_dir'],
+                    chunk_size=op['chunk_size'],
+                    chunk_overlap=op['chunk_overlap'],
+                    top_k=op['top_k'],
+                    force_rebuild=bool(op['force_rebuild']),
+                    triggered_by=op['triggered_by'],
+                    num_documents=op.get('num_documents'),
+                    duration_seconds=op.get('duration_seconds'),
+                    error_message=op.get('error_message'),
+                    scheduled_at=op['scheduled_at'],
+                    started_at=op.get('started_at'),
+                    completed_at=op.get('completed_at'),
+                    metadata=metadata,
+                    storage=storage_metadata if idx == 0 else None,
+                )
+                index_details.append(index_detail)
+
+            return IndexesResponse(
+                total=len(index_details),
+                indexes=index_details
+            )
+
+        except Exception as e:
+            logger.exception("Failed to list indexes: %s", e)
+            raise HTTPException(status_code=500, detail=f"Failed to list indexes: {e}")
 
     # ----------- Job Status -----------
     @app.get("/jobs/{job_id}", response_model=JobStatusResponse, tags=["jobs"])
