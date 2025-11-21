@@ -419,10 +419,10 @@ class RAGIndexer:
 
     def list_documents(self) -> List[dict]:
         """
-        List all documents in the index with their metadata.
+        List all unique documents in the index with their metadata.
 
         Returns:
-            List of dictionaries containing document information.
+            List of dictionaries containing unique document information (deduplicated by file_path).
         """
         if self._index is None:
             try:
@@ -432,18 +432,24 @@ class RAGIndexer:
 
         try:
             docstore = self._index.docstore
-            documents = []
+            # Use dictionary to deduplicate by file_path
+            unique_docs = {}
 
             for doc_id, doc in docstore.docs.items():
                 metadata = doc.metadata or {}
-                documents.append({
-                    "doc_id": doc_id,
-                    "file_name": metadata.get("file_name", "Unknown"),
-                    "file_path": metadata.get("file_path", "Unknown"),
-                    "file_type": metadata.get("file_type", "Unknown"),
-                })
+                file_path = metadata.get("file_path", "Unknown")
 
-            return documents
+                # Only add if we haven't seen this file_path before
+                if file_path not in unique_docs:
+                    unique_docs[file_path] = {
+                        "doc_id": doc_id,
+                        "file_name": metadata.get("file_name", "Unknown"),
+                        "file_path": file_path,
+                        "file_type": metadata.get("file_type", "Unknown"),
+                    }
+
+            # Return as list, sorted by file_name
+            return sorted(unique_docs.values(), key=lambda x: x["file_name"])
         except Exception as e:
             logger.error(f"Failed to list documents: {str(e)}")
             return []
