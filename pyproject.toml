@@ -39,6 +39,7 @@ dependencies = [
     "python-docx",
     "markdown",
     "python-pptx",
+    "docx2txt",
 
     # API Server
     "fastapi>=0.115.0",

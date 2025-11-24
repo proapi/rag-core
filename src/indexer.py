@@ -48,6 +48,7 @@ class RAGIndexer:
         # Initialize components (embeddings loaded lazily when needed)
         self._embeddings_loaded = False
         self._index = None
+        self._index_loaded_at = None  # Track when index was loaded into memory
 
         # Timestamp file for tracking last indexing
         self._timestamp_file = self.storage_dir / "last_indexed.json"
@@ -204,9 +205,46 @@ class RAGIndexer:
             logger.error(f"Failed to save index: {e}")
             raise StorageError(f"Index save operation failed: {e}")
 
-    def load_index(self):
+    def _get_index_modified_time(self) -> Optional[float]:
+        """
+        Get the modification time of the index files on disk.
+
+        Returns:
+            Timestamp of the most recently modified index file, or None if no index exists.
+        """
+        docstore_path = self.storage_dir / "docstore.json"
+        if not docstore_path.exists():
+            return None
+
+        return docstore_path.stat().st_mtime
+
+    def _should_reload_index(self) -> bool:
+        """
+        Check if the index should be reloaded from disk.
+
+        Returns True if:
+        - Index is not loaded yet
+        - Index files on disk are newer than the loaded index
+        """
+        if self._index is None:
+            return True
+
+        if self._index_loaded_at is None:
+            return True
+
+        disk_modified = self._get_index_modified_time()
+        if disk_modified is None:
+            return False
+
+        # Reload if disk version is newer than our in-memory version
+        return disk_modified > self._index_loaded_at
+
+    def load_index(self, force_reload: bool = False):
         """
         Load an existing index from disk.
+
+        Args:
+            force_reload: If True, reload even if already loaded.
 
         Returns:
             VectorStoreIndex instance.
@@ -235,6 +273,7 @@ class RAGIndexer:
                 persist_dir=str(self.storage_dir)
             )
             self._index = load_index_from_storage(storage_context)
+            self._index_loaded_at = datetime.now().timestamp()
             logger.info("Index loaded successfully")
             return self._index
         except ImportError as e:
@@ -337,13 +376,19 @@ class RAGIndexer:
 
     def get_index(self) -> Optional[Any]:
         """
-        Get the current index, loading from disk if necessary.
+        Get the current index, loading or reloading from disk if necessary.
+
+        Automatically reloads the index if it has been updated on disk since
+        it was last loaded into memory.
 
         Returns:
             VectorStoreIndex instance or None.
         """
-        if self._index is None:
+        # Check if we need to (re)load the index
+        if self._should_reload_index():
             try:
+                if self._index is not None:
+                    logger.info("Index has been updated on disk, reloading...")
                 self.load_index()
             except IndexNotFoundError:
                 logger.warning("No index available")
@@ -363,6 +408,7 @@ class RAGIndexer:
                 shutil.rmtree(self.storage_dir)
                 self.storage_dir.mkdir(parents=True, exist_ok=True)
                 self._index = None
+                self._index_loaded_at = None
                 logger.info("Index deleted successfully")
         except OSError as e:
             logger.error(f"Failed to delete index due to filesystem error: {e}")
