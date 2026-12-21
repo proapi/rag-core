@@ -16,7 +16,7 @@ A simple yet powerful Retrieval-Augmented Generation (RAG) system built with Lla
 - **Validation Tools**: Built-in diagnostics to check configuration and dependencies
 - **Verbose & Quiet Modes**: Control output verbosity for your workflow
 - **Dry-Run Mode**: Preview files before indexing
-- **Background Jobs with RQ**: CPU-intensive indexing runs in background workers (see [BACKGROUND_JOBS.md](misc/BACKGROUND_JOBS.md))
+- **Background Jobs with RQ**: CPU-intensive indexing runs in background workers
 - **HTTP API with FastAPI**: Full REST API for integration with other services
 - **Job Status Tracking**: Monitor background job progress and get timestamps of last indexing
 
